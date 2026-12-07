@@ -33,3 +33,4 @@
 - [x] SVG viewer extras: recolor, compare, SVG → JSX -> See tasks/plans/svg-viewer-extras.md (branch `frontend/feature/svg-viewer-extras`)
 - [x] Date calculator: add / subtract, between dates, convert -> See tasks/plans/date-calculator.md (branch `frontend/feature/date-calculator`)
 - [x] JWT decoder / encoder: frontend page -> See tasks/plans/jwt.md (branch `frontend/feature/jwt`)
+- [x] Number base converter: frontend page -> See tasks/plans/base-converter.md (branch `frontend/feature/base-converter`)

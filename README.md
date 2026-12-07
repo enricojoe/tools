@@ -98,6 +98,17 @@ Convert between units in 10 categories: length, mass, temperature, volume (US cu
 - **Remembers:** the last category and each category's unit pair are saved in this browser (`localStorage`).
 - **Good to know:** conversions use exact definitional factors (e.g. 1 in = 0.0254 m, 1 lb = 0.45359237 kg). Temperatures below absolute zero are rejected. Conversion happens on the backend (`GET /api/units`, `GET /api/units/convert`), and if the server can't be reached the page offers a retry.
 
+### Number Base Converter (`/tools/base-converter`)
+
+Convert whole numbers between binary, octal, decimal, hexadecimal and any base from 2 to 36.
+
+- **Type in any row:** binary, octal, decimal, hex and a custom base (picked in its row, base 36 by default) are all editable, and the others update as you type. Numbers can be any size (`BigInt`), negative too.
+- **Forgiving input:** spaces, commas, underscores and `'` between digits are ignored, letters can be upper or lower case, and a `0x`, `0o` or `0b` prefix (or `#` for hex) is accepted. A prefix that can't be a digit in that row switches the base, so `0xff` typed as decimal is read as hex (and the page says so). A wrong digit gets an error naming the character, where it is and which digits are allowed; while you fix it the other rows keep the last good number, dimmed.
+- **Display:** group digits (binary and hex by 4, octal by 3, decimal by thousands), show `0b` / `0o` / `0x` prefixes, uppercase letters. Every row has Copy and a digit count. Examples to try: 255, 0xDEADBEEF, 0b1010, 0o755, -128, 2⁶⁴.
+- **Bits:** the number as bits you can click to flip, grouped in nibbles with each one's hex digit under it. Width Auto (the smallest that fits), 8, 16, 32 or 64 bits; negative numbers show as two's complement, with unsigned, signed and hex readouts, and Shift left, Shift right and NOT. Numbers past 64 bits, or too big for the chosen width, get a note instead.
+- **How it works:** a fold-out that works the conversion out: each digit times its place value added up to decimal, or decimal divided by 2, 8 or 16 with the remainders read bottom to top.
+- **Good to know:** everything runs in the browser, so nothing is sent to the server. The last number and your options are kept on this device.
+
 ### Lorem Ipsum Generator (`/tools/lorem-ipsum`)
 
 Placeholder text on demand:
@@ -332,6 +343,7 @@ What the app can do for its users.
 - [x] Color picker: saturation/brightness square, hue slider, hex input and eyedropper, with HEX/RGB/HSL/HSV/CMYK values (copyable), nearest color name, WCAG contrast, harmonies, shades and saved colors; pick colors from an image (click a pixel with a zoom loupe, or use its main colors)
 - [x] Stopwatch: centisecond stopwatch with laps (fastest and slowest highlighted), keyboard shortcuts, tab title, and labelled runs you can save, list and delete through the API (kept in server memory)
 - [x] Unit converter: 10 categories (length, mass, temperature, volume, area, speed, time, data, pressure, energy) as icon tiles, From/To panels with unit chips, a spinning swap button and ×10 / ÷10 / ± nudges, copyable result, everyday comparisons (and a thermometer for temperatures), the value in every unit with log-scale bars, remembered choices
+- [x] Number base converter: binary, octal, decimal, hex and a custom base (2–36), all editable, for whole numbers of any size; forgiving input with prefixes and separators and clear errors; grouping, prefix and uppercase options with copy; clickable bits with 8 / 16 / 32 / 64-bit widths, two's complement, shifts and NOT; a step-by-step "How it works"; converted in the browser
 - [x] Lorem ipsum generator: paragraphs, sentences or words with a count slider, optional classic "Lorem ipsum dolor sit amet…" opening, plain text or HTML `<p>` output, shuffle, copy, and paragraph / word / character counts
 - [x] Word counter: live words, characters (with and without spaces), sentences, paragraphs, lines, reading and speaking time, a limit bar (X post, meta description or custom), top words, copy, clear and a saved draft; counted in the browser
 - [x] Case converter: UPPER, lower, Title, Sentence, inverse and alternating case plus camelCase, PascalCase, snake_case, CONSTANT_CASE, kebab-case and dot.case, all shown at once with copy, "use this" and a button back to the original; converted in the browser
