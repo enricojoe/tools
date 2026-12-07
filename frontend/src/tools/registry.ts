@@ -155,6 +155,18 @@ export const TOOLS: Tool[] = [
     Component: lazy(() => import('./unit-converter/UnitConverterTool')),
   },
   {
+    slug: 'base-converter',
+    name: 'Number Base Converter',
+    description: 'Convert whole numbers between binary, octal, decimal, hex and any base up to 36, and flip their bits.',
+    category: 'Converters',
+    icon: 'numbase',
+    keywords: [
+      'binary', 'octal', 'decimal', 'hex', 'hexadecimal', 'radix', 'base 2', 'base 8', 'base 16', 'base 36',
+      'bits', 'bytes', "two's complement", 'signed', 'unsigned', '0x', 'number system', 'convert',
+    ],
+    Component: lazy(() => import('./base-converter/BaseConverterTool')),
+  },
+  {
     slug: 'base64',
     name: 'Base64 Encoder / Decoder',
     description: 'Encode text or a file to Base64, or decode Base64 back to text, an image or a file.',
