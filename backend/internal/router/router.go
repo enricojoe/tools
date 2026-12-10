@@ -12,6 +12,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"backend/internal/handler"
+	"backend/internal/owner"
 	"backend/internal/pomodoro"
 	"backend/internal/stopwatch"
 )
@@ -19,7 +20,9 @@ import (
 // New builds the HTTP router with all API routes registered. When staticDir is
 // set, the built frontend in it is served for every other path.
 func New(db *sqlx.DB, staticDir string) *gin.Engine {
-	r := gin.Default()
+	// gin.Default's Recovery can log request headers, which include cookies.
+	r := gin.New()
+	r.Use(gin.Logger(), recovery())
 	sessions := pomodoro.NewPostgresRepository(db)
 	stopwatchSessions := stopwatch.NewStore()
 
@@ -27,11 +30,16 @@ func New(db *sqlx.DB, staticDir string) *gin.Engine {
 	api.GET("/health", handler.Health(db))
 	api.GET("/time", handler.ServerTime(time.Now))
 	api.GET("/holidays", handler.Holidays(time.Now))
-	api.POST("/pomodoro/sessions", handler.CreatePomodoroSession(sessions, time.Now))
-	api.GET("/pomodoro/sessions", handler.ListPomodoroSessions(sessions, time.Now))
-	api.POST("/stopwatch/sessions", handler.CreateStopwatchSession(stopwatchSessions, time.Now))
-	api.GET("/stopwatch/sessions", handler.ListStopwatchSessions(stopwatchSessions))
-	api.DELETE("/stopwatch/sessions/:id", handler.DeleteStopwatchSession(stopwatchSessions))
+
+	// Session logs are private per browser; only these routes set the cookie.
+	// POST bodies must be JSON, so no cookie is issued for a rejected request.
+	private := api.Group("", handler.RequireJSON(), owner.Middleware())
+	private.POST("/pomodoro/sessions", handler.CreatePomodoroSession(sessions, time.Now))
+	private.GET("/pomodoro/sessions", handler.ListPomodoroSessions(sessions, time.Now))
+	private.POST("/stopwatch/sessions", handler.CreateStopwatchSession(stopwatchSessions, time.Now))
+	private.GET("/stopwatch/sessions", handler.ListStopwatchSessions(stopwatchSessions))
+	private.DELETE("/stopwatch/sessions/:id", handler.DeleteStopwatchSession(stopwatchSessions))
+
 	api.GET("/colors", handler.Colors)
 	api.GET("/units", handler.Units)
 	api.GET("/units/convert", handler.ConvertUnits)

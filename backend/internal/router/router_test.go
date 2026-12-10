@@ -1,11 +1,15 @@
 package router
 
 import (
+	"bytes"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -89,5 +93,97 @@ func TestServeFrontendStaysInDir(t *testing.T) {
 
 	if body := w.Body.String(); strings.Contains(body, "secret") {
 		t.Fatalf("body = %q, served a file outside the folder", body)
+	}
+}
+
+func TestSessionPostsRequireJSON(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := New(nil, "")
+	post := func(contentType string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/stopwatch/sessions", strings.NewReader(`{"elapsedMs":1000}`))
+		req.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := post("text/plain")
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain = %d, want 415", w.Code)
+	}
+	if len(w.Result().Cookies()) != 0 {
+		t.Errorf("a rejected request was given a cookie: %v", w.Header()["Set-Cookie"])
+	}
+	if w := post("application/json; charset=utf-8"); w.Code != http.StatusCreated {
+		t.Errorf("json with charset = %d, want 201 (%s)", w.Code, w.Body)
+	}
+}
+
+func TestRecoveryDoesNotLogCookies(t *testing.T) {
+	const sid = "0123456789abcdef0123456789abcdef"
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(recovery())
+	r.GET("/boom", func(c *gin.Context) { panic("kaboom") })
+	r.GET("/pipe", func(c *gin.Context) {
+		panic(&net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EPIPE)})
+	})
+
+	for _, path := range []string{"/boom", "/pipe"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "tools_sid", Value: sid})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		switch path {
+		case "/boom":
+			if w.Code != http.StatusInternalServerError || strings.TrimSpace(w.Body.String()) != `{"error":"internal error"}` {
+				t.Errorf("panic = %d %s, want 500 internal error", w.Code, w.Body)
+			}
+		case "/pipe":
+			if w.Body.Len() != 0 {
+				t.Errorf("broken pipe wrote %q, want nothing", w.Body)
+			}
+		}
+	}
+
+	logged := buf.String()
+	if !strings.Contains(logged, "kaboom") {
+		t.Errorf("log = %q, want the panic value", logged)
+	}
+	if strings.Contains(logged, sid) || strings.Contains(logged, "tools_sid") {
+		t.Errorf("log leaks the session cookie: %q", logged)
+	}
+}
+
+func TestOnlySessionRoutesSetOwnerCookie(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// The stopwatch store is in memory, so no database is needed here.
+	r := New(nil, "")
+
+	tests := []struct {
+		path       string
+		wantCookie bool
+	}{
+		{"/api/stopwatch/sessions", true},
+		{"/api/colors", false},
+		{"/api/time", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			got := false
+			for _, c := range w.Result().Cookies() {
+				got = got || c.Name == "tools_sid"
+			}
+			if got != tt.wantCookie {
+				t.Errorf("tools_sid set = %v, want %v (status %d)", got, tt.wantCookie, w.Code)
+			}
+		})
 	}
 }

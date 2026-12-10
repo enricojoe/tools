@@ -67,7 +67,7 @@ A focus timer that works in rounds: focus, then a short break, with a long break
 - **Settings:** change the lengths, the long-break interval and auto-start. They're saved in this browser (`localStorage`).
 - **Label:** say what you're working on for a focus session (optional).
 - **Alerts:** the tab title shows the time left and the phase, and a phase ending beeps and sends a notification (if allowed). It counts down to an end timestamp, so a throttled background tab doesn't drift, and it only runs while the page is open.
-- **Today:** every finished phase is logged through the API (skipped or reset ones aren't), and the page lists today's sessions with the focus count and total focus time. Sessions are saved in the database, so they're still there after a server restart. If the server can't be reached the timer keeps working and the page offers a retry.
+- **Today:** every finished phase is logged through the API (skipped or reset ones aren't), and the page lists today's sessions with the focus count and total focus time. Sessions are saved in the database, so they're still there after a server restart. History is kept per browser: there are no accounts, the server gives each browser an anonymous cookie (`tools_sid`) and you only see your own sessions. Clearing cookies, or using another browser, starts fresh. If the server can't be reached the timer keeps working and the page offers a retry.
 
 ### Stopwatch (`/tools/stopwatch`)
 
@@ -76,7 +76,7 @@ A stopwatch that reads to the hundredth of a second:
 - **Controls:** Start, Pause, Resume, Reset and Lap. Keyboard shortcuts: `Space` start / pause, `L` lap, `R` reset (ignored while typing in a field).
 - **Laps:** a table with each lap's time and the running total, newest first, with the fastest and slowest lap highlighted once there are two or more.
 - **Accuracy:** it measures from `performance.now()` timestamps, so a throttled background tab doesn't drift, and it only runs while the page is open. The tab title shows the elapsed time while it runs.
-- **Saved runs:** give a run an optional label and save it once it's paused. The page lists recent runs (label, total, laps, when) and lets you delete them. Runs are kept in the server's memory, so they reset when the server restarts. If the server can't be reached the stopwatch keeps working and the list offers a retry.
+- **Saved runs:** give a run an optional label and save it once it's paused. The page lists recent runs (label, total, laps, when) and lets you delete them. Runs are kept in the server's memory, so they reset when the server restarts. They are kept per browser: there are no accounts, the server gives each browser an anonymous cookie (`tools_sid`) and you only see and delete your own runs (up to 200 each; the server as a whole keeps the newest 1,000, so heavy use by others can push older runs out). Clearing cookies, or using another browser, starts fresh. If the server can't be reached the stopwatch keeps working and the list offers a retry.
 
 ### Color Picker (`/tools/color-picker`)
 
@@ -212,11 +212,11 @@ All routes are under `/api`. Errors are returned as `{"error": "<message>"}`.
 | GET    | `/api/units`    | –                                                                       | `200` `{"categories": [{"id": string, "name": string, "units": [{"id": string, "name": string, "symbol": string}]}]}` (10 categories, in display order); `Cache-Control: public, max-age=86400` |
 | GET    | `/api/units/convert` | Query `category`, `from` (a unit id of that category), `value` (finite, \|value\| ≤ 1e15) | `200` `{"category": string, "from": string, "value": number, "results": [{"unit": string, "value": number}]}` (the value in every unit of the category, unrounded); `400` on a missing or unknown category or unit, an invalid value, or a temperature below absolute zero; `Cache-Control: public, max-age=86400` |
 | GET    | `/api/lorem`    | Query `unit`?: `paragraphs` (default) \| `sentences` \| `words`; `count`?: 1–50 / 1–200 / 1–2000 per unit (default 3); `startWithLorem`?: `true` (default) \| `false`; `seed`?: 0–4294967295 (default: random) | `200` `{"unit": string, "count": int, "seed": int, "paragraphs": [string], "words": int}` (sentences and words come back as one paragraph; the same seed and options give the same text); `400` on an invalid unit, count, flag or seed; `Cache-Control: public, max-age=86400` with a seed, `no-store` without |
-| POST   | `/api/pomodoro/sessions` | JSON `{"kind": "focus"\|"short_break"\|"long_break", "durationSeconds": 1–14400, "label"?: string (up to 100 characters), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "kind": string, "durationSeconds": int, "label": string, "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `500` if the database fails; sessions are saved in the `pomodoro_sessions` table |
-| GET    | `/api/pomodoro/sessions` | Query `date`?: `YYYY-MM-DD` (default: today in the server's timezone) | `200` `{"date": "YYYY-MM-DD", "sessions": [session], "focusCount": int, "focusSeconds": int}` for sessions completed that day in the server's timezone, oldest first; `400` on an invalid date; `Cache-Control: no-store` |
-| POST   | `/api/stopwatch/sessions` | JSON `{"label"?: string (up to 100 characters), "elapsedMs": 1–86400000, "laps"?: [int] (lap durations in ms, each ≥ 1, at most 1000, sum ≤ elapsedMs), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "label": string, "elapsedMs": int, "laps": [int], "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); sessions are kept in memory (newest 1,000) |
-| GET    | `/api/stopwatch/sessions` | Query `limit`?: 1–200 (default 50) | `200` `{"sessions": [session]}` newest first (by `completedAt`); `400` on an invalid limit; `Cache-Control: no-store` |
-| DELETE | `/api/stopwatch/sessions/:id` | – | `204` on success; `404` if the session does not exist |
+| POST   | `/api/pomodoro/sessions` | JSON `{"kind": "focus"\|"short_break"\|"long_break", "durationSeconds": 1–14400, "label"?: string (up to 100 characters), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "kind": string, "durationSeconds": int, "label": string, "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `415` unless `Content-Type` is `application/json`; `500` if the database fails; sessions are saved in the `pomodoro_sessions` table under the caller's anonymous `tools_sid` cookie, which is set if missing (HttpOnly, SameSite=Lax, path `/api`, 1 year) |
+| GET    | `/api/pomodoro/sessions` | Query `date`?: `YYYY-MM-DD` (default: today in the server's timezone) | `200` `{"date": "YYYY-MM-DD", "sessions": [session], "focusCount": int, "focusSeconds": int}` for sessions completed that day in the server's timezone, oldest first; only this browser's sessions (by the `tools_sid` cookie, set if missing) are returned; `400` on an invalid date; `Cache-Control: no-store` |
+| POST   | `/api/stopwatch/sessions` | JSON `{"label"?: string (up to 100 characters), "elapsedMs": 1–86400000, "laps"?: [int] (lap durations in ms, each ≥ 1, at most 1000, sum ≤ elapsedMs), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "label": string, "elapsedMs": int, "laps": [int], "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `415` unless `Content-Type` is `application/json`; sessions are kept in memory, lost on restart (at most 200 per browser, which limits one browser; the newest 1,000 overall bound memory and can evict others' older runs) under the caller's anonymous `tools_sid` cookie, which is set if missing |
+| GET    | `/api/stopwatch/sessions` | Query `limit`?: 1–200 (default 50) | `200` `{"sessions": [session]}` newest first (by `completedAt`), only this browser's sessions (by the `tools_sid` cookie, set if missing); `400` on an invalid limit; `Cache-Control: no-store` |
+| DELETE | `/api/stopwatch/sessions/:id` | – | `204` on success; `404` if the session does not exist or belongs to another browser (identified by the `tools_sid` cookie, set if missing) |
 | POST   | `/api/qr`        | JSON `{"content": string, "size"?: 128–1024 (default 256), "level"?: "L"\|"M"\|"Q"\|"H" (default "M")}`; content up to 2048 bytes | `200` `image/png`; `400` on invalid input |
 | POST   | `/api/qr/decode` | `multipart/form-data` with an `image` file (PNG, JPEG or GIF, up to 10 MB) | `200` `{"content": string}`; `400` on missing/oversized/unsupported image; `422` if no QR code is found |
 
@@ -230,7 +230,8 @@ deploy/               # Server side: compose.prod.yml (behind Traefik) and deplo
 backend/
   cmd/server/         # HTTP server entry point: loads config, connects to the DB, applies migrations, graceful shutdown
   cmd/migrate/        # Migration CLI: status, up, down, create
-  migrations/         # Schema migrations (goose SQL files, embedded in the binary); see its README
+  migrations/         # Schema migrations (goose SQL files, embedded in the binary): 00001 pomodoro_sessions, 00002 owner_id; see its README
+  internal/owner/     # Anonymous per-browser session cookie (tools_sid) and the hashed owner key used by Pomodoro and Stopwatch
   internal/config/    # Settings from env vars / backend/.env
   internal/database/  # PostgreSQL connection pool and migration runner
   internal/router/    # Route registration (/api group) and serving the built frontend (STATIC_DIR)
@@ -280,6 +281,8 @@ go run ./cmd/migrate status                 # applied / pending
 go run ./cmd/migrate up                     # apply pending
 go run ./cmd/migrate down                   # roll back the latest
 ```
+
+Rolling back `00002` is a one-way privacy downgrade: it drops `owner_id` for good, so ownership can't be restored and everyone's Pomodoro sessions become visible to everyone again.
 
 ### Frontend
 
@@ -373,6 +376,7 @@ Technical groundwork the features are built on.
 - [x] Database migrations: goose SQL files in `backend/migrations/`, applied when the server starts, plus `go run ./cmd/migrate status|up|down|create <name>`
 - [x] Docker: one image (Go server serves the API and the built frontend), `docker-compose.yml` with PostgreSQL for local runs
 - [x] CI on GitHub Actions: backend tests with PostgreSQL and frontend lint + build on pull requests; on `v*` tags the image is built, pushed to Docker Hub and deployed to the server over SSH with Docker Compose, behind Traefik
+- [x] Per-browser session isolation (anonymous cookie) for Pomodoro and Stopwatch
 
 ### Working On
 
