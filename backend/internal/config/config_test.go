@@ -28,6 +28,47 @@ func TestFromEnvDefaults(t *testing.T) {
 	if cfg.StaticDir != "" {
 		t.Errorf("StaticDir = %q, want empty", cfg.StaticDir)
 	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Errorf("TrustedProxies = %q, want none", cfg.TrustedProxies)
+	}
+}
+
+func TestFromEnvTrustedProxies(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    []string
+		wantErr string
+	}{
+		{name: "empty", value: "", want: nil},
+		{name: "blank", value: "  ", want: nil},
+		{name: "cidr and ip, trimmed", value: " 172.18.0.0/16 , 10.0.0.1,fd00::/8 ", want: []string{"172.18.0.0/16", "10.0.0.1", "fd00::/8"}},
+		{name: "trailing comma", value: "10.0.0.1,", want: []string{"10.0.0.1"}},
+		{name: "not an address", value: "10.0.0.1,traefik", wantErr: `TRUSTED_PROXIES entry "traefik"`},
+		{name: "trust all ipv4", value: "0.0.0.0/0", wantErr: `TRUSTED_PROXIES entry "0.0.0.0/0" trusts every address`},
+		{name: "trust all ipv6", value: "10.0.0.1, ::/0", wantErr: `TRUSTED_PROXIES entry "::/0" trusts every address`},
+		{name: "trust all ipv4 mapped", value: "::ffff:0.0.0.0/96", wantErr: `TRUSTED_PROXIES entry "::ffff:0.0.0.0/96" trusts every address`},
+		{name: "bad prefix", value: "10.0.0.0/33", wantErr: `TRUSTED_PROXIES entry "10.0.0.0/33"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := FromEnv(envOf(map[string]string{
+				"DB_HOST": "db", "DB_USER": "u", "DB_NAME": "n", "TRUSTED_PROXIES": tt.value,
+			}))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to mention %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("FromEnv: %v", err)
+			}
+			if strings.Join(cfg.TrustedProxies, "|") != strings.Join(tt.want, "|") {
+				t.Errorf("TrustedProxies = %q, want %q", cfg.TrustedProxies, tt.want)
+			}
+		})
+	}
 }
 
 func TestFromEnvInvalid(t *testing.T) {

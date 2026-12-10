@@ -31,6 +31,7 @@ On each `v*` tag, `.github/workflows/release.yml` builds the image, then the `de
    DB_PASSWORD=...
    DB_NAME=...
    DB_SSLMODE=require
+   TRUSTED_PROXIES=<traefik network subnet>   # see "Client IP and rate limiting" below for the command that prints it
    TZ=Asia/Jakarta
    # The image for running compose by hand; deploys override it with the released version
    TOOLS_IMAGE=<dockerhub-user>/tools:latest
@@ -58,6 +59,22 @@ The app publishes no port: Traefik, already running on the server, sends `https:
 | `TRAEFIK_CERTRESOLVER` | Traefik's Let's Encrypt resolver (default `letsencrypt`) | `--certificatesresolvers.<name>.acme...` in the same place |
 
 Redirecting HTTP to HTTPS is Traefik's job (on its `web` entrypoint), not this file's.
+
+### Client IP and rate limiting
+
+Saving a Pomodoro or stopwatch session is limited per client IP (about 30 a minute, burst 10). The app only sees Traefik's address as the peer, so it reads the real client from `X-Forwarded-For`, and only when the request comes from a proxy listed in `TRUSTED_PROXIES`. Set it to the subnet of the Traefik network (`TRAEFIK_NETWORK`):
+
+```bash
+docker network inspect <traefik network> --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+It prints one subnet per address family (IPv4 and IPv6); list the one(s) Traefik reaches the app on. Several entries are comma-separated, and an invalid one (or `0.0.0.0/0` / `::/0`, which would trust everyone) stops the server at startup. The server logs the trusted proxies when it starts, and a warning when the list is empty.
+
+Without it the header is ignored, so all traffic shares Traefik's IP and one limit.
+
+Trusting the whole subnet also trusts every other container on the Traefik network: they can call the app directly with a forged `X-Forwarded-For`. The tighter option is to give Traefik a static address on that network (`ipv4_address` under its `networks` entry in Traefik's compose file) and trust only that single address (a `/32`, or just the IP). Otherwise, accept that containers on the Traefik network are trusted.
+
+IPv6 clients are limited per `/64`, since one subscriber usually owns a whole `/64`.
 
 ## GitHub setup (once)
 

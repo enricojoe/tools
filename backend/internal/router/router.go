@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path"
@@ -10,16 +11,38 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/time/rate"
 
 	"backend/internal/handler"
 	"backend/internal/pomodoro"
+	"backend/internal/ratelimit"
 	"backend/internal/stopwatch"
+)
+
+const (
+	// writeRate and writeBurst cap session writes per client IP: 30 a minute
+	// (one every 2 seconds), with a burst of 10.
+	writeRate  = rate.Limit(0.5)
+	writeBurst = 10
 )
 
 // New builds the HTTP router with all API routes registered. When staticDir is
 // set, the built frontend in it is served for every other path.
-func New(db *sqlx.DB, staticDir string) *gin.Engine {
+//
+// trustedProxies lists the IPs and CIDRs of the reverse proxies in front of
+// the server; only they may set the client IP through X-Forwarded-For. With
+// none, the client IP is the connection's address. Session writes are rate
+// limited per client IP.
+func New(db *sqlx.DB, staticDir string, trustedProxies []string) (*gin.Engine, error) {
 	r := gin.Default()
+	// gin trusts every proxy unless told otherwise; nil trusts none.
+	if len(trustedProxies) == 0 {
+		trustedProxies = nil
+	}
+	if err := r.SetTrustedProxies(trustedProxies); err != nil {
+		return nil, fmt.Errorf("set trusted proxies: %w", err)
+	}
+	writeLimit := ratelimit.New(writeRate, writeBurst, time.Now).Middleware()
 	sessions := pomodoro.NewPostgresRepository(db)
 	stopwatchSessions := stopwatch.NewStore()
 
@@ -27,11 +50,11 @@ func New(db *sqlx.DB, staticDir string) *gin.Engine {
 	api.GET("/health", handler.Health(db))
 	api.GET("/time", handler.ServerTime(time.Now))
 	api.GET("/holidays", handler.Holidays(time.Now))
-	api.POST("/pomodoro/sessions", handler.CreatePomodoroSession(sessions, time.Now))
+	api.POST("/pomodoro/sessions", writeLimit, handler.CreatePomodoroSession(sessions, time.Now))
 	api.GET("/pomodoro/sessions", handler.ListPomodoroSessions(sessions, time.Now))
-	api.POST("/stopwatch/sessions", handler.CreateStopwatchSession(stopwatchSessions, time.Now))
+	api.POST("/stopwatch/sessions", writeLimit, handler.CreateStopwatchSession(stopwatchSessions, time.Now))
 	api.GET("/stopwatch/sessions", handler.ListStopwatchSessions(stopwatchSessions))
-	api.DELETE("/stopwatch/sessions/:id", handler.DeleteStopwatchSession(stopwatchSessions))
+	api.DELETE("/stopwatch/sessions/:id", writeLimit, handler.DeleteStopwatchSession(stopwatchSessions))
 	api.GET("/colors", handler.Colors)
 	api.GET("/units", handler.Units)
 	api.GET("/units/convert", handler.ConvertUnits)
@@ -42,7 +65,7 @@ func New(db *sqlx.DB, staticDir string) *gin.Engine {
 	if staticDir != "" {
 		r.NoRoute(serveFrontend(staticDir))
 	}
-	return r
+	return r, nil
 }
 
 // serveFrontend serves files from dir and falls back to index.html, so
