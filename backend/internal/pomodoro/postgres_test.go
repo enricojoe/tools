@@ -40,10 +40,13 @@ func TestPostgresRepository(t *testing.T) {
 
 	// Inserted out of chronological order on purpose; "d" ties with "a".
 	for _, s := range []Session{
-		{ID: "c", Kind: Focus, DurationSeconds: 1500, Label: "Write report", CompletedAt: at(20)},
-		{ID: "a", Kind: ShortBreak, DurationSeconds: 300, CompletedAt: at(10)},
-		{ID: "b", Kind: LongBreak, DurationSeconds: 900, CompletedAt: at(5)},
-		{ID: "d", Kind: Focus, DurationSeconds: 60, CompletedAt: at(10)},
+		{ID: "c", Kind: Focus, DurationSeconds: 1500, Label: "Write report", CompletedAt: at(20), OwnerID: "me"},
+		{ID: "a", Kind: ShortBreak, DurationSeconds: 300, CompletedAt: at(10), OwnerID: "me"},
+		{ID: "b", Kind: LongBreak, DurationSeconds: 900, CompletedAt: at(5), OwnerID: "me"},
+		{ID: "d", Kind: Focus, DurationSeconds: 60, CompletedAt: at(10), OwnerID: "me"},
+		// Someone else's sessions, and a pre-migration row, in the same window.
+		{ID: "x", Kind: Focus, DurationSeconds: 60, CompletedAt: at(6), OwnerID: "other"},
+		{ID: "y", Kind: Focus, DurationSeconds: 60, CompletedAt: at(7), OwnerID: ""},
 	} {
 		if err := repo.Add(ctx, s); err != nil {
 			t.Fatalf("Add(%s): %v", s.ID, err)
@@ -62,7 +65,7 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := repo.Between(ctx, tt.from, tt.to)
+			got, err := repo.Between(ctx, "me", tt.from, tt.to)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,20 +82,35 @@ func TestPostgresRepository(t *testing.T) {
 		})
 	}
 
-	got, _ := repo.Between(ctx, at(20), at(21))
+	got, _ := repo.Between(ctx, "me", at(20), at(21))
 	if len(got) != 1 {
 		t.Fatalf("got %d sessions, want 1", len(got))
 	}
-	want := Session{ID: "c", Kind: Focus, DurationSeconds: 1500, Label: "Write report", CompletedAt: at(20)}
+	want := Session{ID: "c", Kind: Focus, DurationSeconds: 1500, Label: "Write report", CompletedAt: at(20), OwnerID: "me"}
 	if s := got[0]; s.ID != want.ID || s.Kind != want.Kind || s.DurationSeconds != want.DurationSeconds ||
-		s.Label != want.Label || !s.CompletedAt.Equal(want.CompletedAt) {
+		s.Label != want.Label || !s.CompletedAt.Equal(want.CompletedAt) || s.OwnerID != want.OwnerID {
 		t.Errorf("round trip = %+v, want %+v", s, want)
+	}
+
+	// Each owner, including the "" owner of pre-migration rows, sees only its own.
+	for owner, wantID := range map[string]string{"other": "x", "": "y", "nobody": ""} {
+		got, err := repo.Between(ctx, owner, at(0), at(24))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := ""
+		for _, s := range got {
+			ids += s.ID
+		}
+		if ids != wantID {
+			t.Errorf("owner %q sees %q, want %q", owner, ids, wantID)
+		}
 	}
 }
 
 func TestPostgresRepositoryRejectsDuplicateID(t *testing.T) {
 	repo := NewPostgresRepository(testDB(t))
-	s := Session{ID: "x", Kind: Focus, DurationSeconds: 60, CompletedAt: time.Now()}
+	s := Session{ID: "x", Kind: Focus, DurationSeconds: 60, CompletedAt: time.Now(), OwnerID: "me"}
 	if err := repo.Add(ctx, s); err != nil {
 		t.Fatal(err)
 	}

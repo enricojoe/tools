@@ -55,6 +55,10 @@ func toStopwatchResponse(s stopwatch.Session) stopwatchResponse {
 // clock is injected so tests can use a fixed time.
 func CreateStopwatchSession(repo stopwatch.Repository, now func() time.Time) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ownerID, ok := requireOwner(c)
+		if !ok {
+			return
+		}
 		var req createStopwatchRequest
 		if !bindJSON(c, &req) {
 			return
@@ -112,16 +116,21 @@ func CreateStopwatchSession(repo stopwatch.Repository, now func() time.Time) gin
 			ElapsedMs:   req.ElapsedMs,
 			Laps:        append([]int{}, req.Laps...),
 			CompletedAt: completedAt,
+			OwnerID:     ownerID,
 		}
 		repo.Add(s)
 		c.JSON(http.StatusCreated, toStopwatchResponse(s))
 	}
 }
 
-// ListStopwatchSessions returns the newest saved sessions, up to the `limit`
+// ListStopwatchSessions returns the caller's newest saved sessions, up to the `limit`
 // query parameter (1-200, default 50).
 func ListStopwatchSessions(repo stopwatch.Repository) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ownerID, ok := requireOwner(c)
+		if !ok {
+			return
+		}
 		limit := defaultStopwatchLimit
 		if raw, ok := c.GetQuery("limit"); ok {
 			n, err := strconv.Atoi(raw)
@@ -132,7 +141,7 @@ func ListStopwatchSessions(repo stopwatch.Repository) gin.HandlerFunc {
 			limit = n
 		}
 
-		sessions := repo.List(limit)
+		sessions := repo.List(ownerID, limit)
 		out := make([]stopwatchResponse, 0, len(sessions))
 		for _, s := range sessions {
 			out = append(out, toStopwatchResponse(s))
@@ -143,10 +152,16 @@ func ListStopwatchSessions(repo stopwatch.Repository) gin.HandlerFunc {
 	}
 }
 
-// DeleteStopwatchSession removes the session named by the :id path parameter.
+// DeleteStopwatchSession removes the caller's session named by the :id path
+// parameter. Someone else's session answers the same 404 as a missing one, so
+// IDs can't be probed.
 func DeleteStopwatchSession(repo stopwatch.Repository) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !repo.Delete(c.Param("id")) {
+		ownerID, ok := requireOwner(c)
+		if !ok {
+			return
+		}
+		if !repo.Delete(ownerID, c.Param("id")) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
 			return
 		}
