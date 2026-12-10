@@ -51,9 +51,12 @@ func toSessionResponse(s pomodoro.Session) sessionResponse {
 // is injected so tests can use a fixed time.
 func CreatePomodoroSession(repo pomodoro.Repository, now func() time.Time) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ownerID, ok := requireOwner(c)
+		if !ok {
+			return
+		}
 		var req createSessionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			badRequest(c, "invalid JSON body")
+		if !bindJSON(c, &req) {
 			return
 		}
 
@@ -98,6 +101,7 @@ func CreatePomodoroSession(repo pomodoro.Repository, now func() time.Time) gin.H
 			DurationSeconds: req.DurationSeconds,
 			Label:           label,
 			CompletedAt:     completedAt,
+			OwnerID:         ownerID,
 		}
 		if err := repo.Add(c.Request.Context(), s); err != nil {
 			log.Printf("pomodoro: %v", err)
@@ -108,11 +112,15 @@ func CreatePomodoroSession(repo pomodoro.Repository, now func() time.Time) gin.H
 	}
 }
 
-// ListPomodoroSessions returns the sessions completed on the `date` query
+// ListPomodoroSessions returns the caller's sessions completed on the `date` query
 // parameter (YYYY-MM-DD, default today) in the server's timezone, plus the
 // day's focus totals.
 func ListPomodoroSessions(repo pomodoro.Repository, now func() time.Time) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		ownerID, ok := requireOwner(c)
+		if !ok {
+			return
+		}
 		day := now().In(time.Local)
 		day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
 		if raw, ok := c.GetQuery("date"); ok {
@@ -125,7 +133,7 @@ func ListPomodoroSessions(repo pomodoro.Repository, now func() time.Time) gin.Ha
 		}
 		next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, time.Local)
 
-		sessions, err := repo.Between(c.Request.Context(), day, next)
+		sessions, err := repo.Between(c.Request.Context(), ownerID, day, next)
 		if err != nil {
 			log.Printf("pomodoro: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load sessions"})

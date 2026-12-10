@@ -38,16 +38,19 @@ type Session struct {
 	DurationSeconds int       `db:"duration_seconds"`
 	Label           string    `db:"label"`
 	CompletedAt     time.Time `db:"completed_at"`
+	// OwnerID is the owner key of the browser that logged the session. It is
+	// never sent to clients.
+	OwnerID string `db:"owner_id"`
 }
 
 // Repository is the storage the handlers depend on: PostgresRepository in the
 // server, Store in tests.
 type Repository interface {
-	// Add saves a session.
+	// Add saves a session under s.OwnerID.
 	Add(ctx context.Context, s Session) error
-	// Between returns the sessions completed in [from, to), oldest first.
+	// Between returns owner's sessions completed in [from, to), oldest first.
 	// The result is never nil.
-	Between(ctx context.Context, from, to time.Time) ([]Session, error)
+	Between(ctx context.Context, owner string, from, to time.Time) ([]Session, error)
 }
 
 // MaxSessions is how many sessions a Store keeps before dropping the oldest.
@@ -87,13 +90,13 @@ func (st *Store) Add(_ context.Context, s Session) error {
 	return nil
 }
 
-// Between returns the sessions completed in [from, to), sorted by completion
-// time ascending. The result is never nil.
-func (st *Store) Between(_ context.Context, from, to time.Time) ([]Session, error) {
+// Between returns owner's sessions completed in [from, to), sorted by
+// completion time ascending. The result is never nil.
+func (st *Store) Between(_ context.Context, owner string, from, to time.Time) ([]Session, error) {
 	st.mu.RLock()
 	out := []Session{}
 	for _, s := range st.sessions {
-		if !s.CompletedAt.Before(from) && s.CompletedAt.Before(to) {
+		if s.OwnerID == owner && !s.CompletedAt.Before(from) && s.CompletedAt.Before(to) {
 			out = append(out, s)
 		}
 	}
