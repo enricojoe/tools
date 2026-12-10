@@ -27,8 +27,7 @@ type qrRequest struct {
 // QR validates the request and responds with a QR code PNG for the given content.
 func QR(c *gin.Context) {
 	var req qrRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		badRequest(c, "invalid JSON body")
+	if !bindJSON(c, &req) {
 		return
 	}
 
