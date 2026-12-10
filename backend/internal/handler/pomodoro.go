@@ -56,8 +56,7 @@ func CreatePomodoroSession(repo pomodoro.Repository, now func() time.Time) gin.H
 			return
 		}
 		var req createSessionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			badRequest(c, "invalid JSON body")
+		if !bindJSON(c, &req) {
 			return
 		}
 

@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"log"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -185,5 +186,76 @@ func TestOnlySessionRoutesSetOwnerCookie(t *testing.T) {
 				t.Errorf("tools_sid set = %v, want %v (status %d)", got, tt.wantCookie, w.Code)
 			}
 		})
+	}
+}
+
+func TestJSONBodyLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// The routes under test never reach the database for these bodies.
+	r := New(nil, "")
+
+	// A valid JSON object padded past the 64 KB limit.
+	big := `{"content":"` + strings.Repeat("a", maxJSONBody+1000) + `"}`
+
+	tests := []struct {
+		name, path, body string
+		wantCode         int
+	}{
+		{"qr too large", "/api/qr", big, http.StatusRequestEntityTooLarge},
+		{"pomodoro too large", "/api/pomodoro/sessions", big, http.StatusRequestEntityTooLarge},
+		{"stopwatch too large", "/api/stopwatch/sessions", big, http.StatusRequestEntityTooLarge},
+		{"qr normal", "/api/qr", `{"content":"hello"}`, http.StatusOK},
+		// Fits the limit, so the handler's own validation rejects it.
+		{"pomodoro normal", "/api/pomodoro/sessions", `{"kind":"nope"}`, http.StatusBadRequest},
+		{"stopwatch normal", "/api/stopwatch/sessions", `{"elapsedMs":1000}`, http.StatusCreated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d (body %q)", w.Code, tt.wantCode, w.Body.String())
+			}
+			if tt.wantCode == http.StatusRequestEntityTooLarge {
+				if want := `{"error":"request body too large"}`; strings.TrimSpace(w.Body.String()) != want {
+					t.Errorf("body = %q, want %q", w.Body.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestQRDecodeKeepsItsOwnLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := New(nil, "")
+
+	// 200 KB is over the JSON limit but must reach the handler, which
+	// rejects the junk as a bad image rather than as too large.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("image", "x.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(bytes.Repeat([]byte{0}, 200<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/qr/decode", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code == http.StatusRequestEntityTooLarge {
+		t.Fatal("status = 413, the JSON limit must not apply to /api/qr/decode")
+	}
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 for a non-image upload (body %q)", w.Code, w.Body.String())
 	}
 }

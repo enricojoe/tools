@@ -12,10 +12,15 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"backend/internal/handler"
+	"backend/internal/middleware"
 	"backend/internal/owner"
 	"backend/internal/pomodoro"
 	"backend/internal/stopwatch"
 )
+
+// maxJSONBody caps JSON request bodies. The largest legitimate one (a
+// stopwatch session with 1000 laps) is about 10 KB.
+const maxJSONBody = 64 << 10
 
 // New builds the HTTP router with all API routes registered. When staticDir is
 // set, the built frontend in it is served for every other path.
@@ -30,22 +35,26 @@ func New(db *sqlx.DB, staticDir string) *gin.Engine {
 	api.GET("/health", handler.Health(db))
 	api.GET("/time", handler.ServerTime(time.Now))
 	api.GET("/holidays", handler.Holidays(time.Now))
+	api.GET("/colors", handler.Colors)
+	api.GET("/units", handler.Units)
+	api.GET("/units/convert", handler.ConvertUnits)
+	api.GET("/lorem", handler.Lorem)
+	// The image upload sets its own, larger limit in the handler.
+	api.POST("/qr/decode", handler.QRDecode)
+
+	// Every route that reads a request body belongs in jsonAPI or private (or,
+	// like /qr/decode, must cap the body itself): api has no body limit.
+	jsonAPI := api.Group("", middleware.BodyLimit(maxJSONBody))
+	jsonAPI.POST("/qr", handler.QR)
 
 	// Session logs are private per browser; only these routes set the cookie.
 	// POST bodies must be JSON, so no cookie is issued for a rejected request.
-	private := api.Group("", handler.RequireJSON(), owner.Middleware())
+	private := api.Group("", middleware.BodyLimit(maxJSONBody), handler.RequireJSON(), owner.Middleware())
 	private.POST("/pomodoro/sessions", handler.CreatePomodoroSession(sessions, time.Now))
 	private.GET("/pomodoro/sessions", handler.ListPomodoroSessions(sessions, time.Now))
 	private.POST("/stopwatch/sessions", handler.CreateStopwatchSession(stopwatchSessions, time.Now))
 	private.GET("/stopwatch/sessions", handler.ListStopwatchSessions(stopwatchSessions))
 	private.DELETE("/stopwatch/sessions/:id", handler.DeleteStopwatchSession(stopwatchSessions))
-
-	api.GET("/colors", handler.Colors)
-	api.GET("/units", handler.Units)
-	api.GET("/units/convert", handler.ConvertUnits)
-	api.GET("/lorem", handler.Lorem)
-	api.POST("/qr", handler.QR)
-	api.POST("/qr/decode", handler.QRDecode)
 
 	if staticDir != "" {
 		r.NoRoute(serveFrontend(staticDir))
