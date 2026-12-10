@@ -56,8 +56,7 @@ func toStopwatchResponse(s stopwatch.Session) stopwatchResponse {
 func CreateStopwatchSession(repo stopwatch.Repository, now func() time.Time) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req createStopwatchRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			badRequest(c, "invalid JSON body")
+		if !bindJSON(c, &req) {
 			return
 		}
 

@@ -212,12 +212,12 @@ All routes are under `/api`. Errors are returned as `{"error": "<message>"}`.
 | GET    | `/api/units`    | –                                                                       | `200` `{"categories": [{"id": string, "name": string, "units": [{"id": string, "name": string, "symbol": string}]}]}` (10 categories, in display order); `Cache-Control: public, max-age=86400` |
 | GET    | `/api/units/convert` | Query `category`, `from` (a unit id of that category), `value` (finite, \|value\| ≤ 1e15) | `200` `{"category": string, "from": string, "value": number, "results": [{"unit": string, "value": number}]}` (the value in every unit of the category, unrounded); `400` on a missing or unknown category or unit, an invalid value, or a temperature below absolute zero; `Cache-Control: public, max-age=86400` |
 | GET    | `/api/lorem`    | Query `unit`?: `paragraphs` (default) \| `sentences` \| `words`; `count`?: 1–50 / 1–200 / 1–2000 per unit (default 3); `startWithLorem`?: `true` (default) \| `false`; `seed`?: 0–4294967295 (default: random) | `200` `{"unit": string, "count": int, "seed": int, "paragraphs": [string], "words": int}` (sentences and words come back as one paragraph; the same seed and options give the same text); `400` on an invalid unit, count, flag or seed; `Cache-Control: public, max-age=86400` with a seed, `no-store` without |
-| POST   | `/api/pomodoro/sessions` | JSON `{"kind": "focus"\|"short_break"\|"long_break", "durationSeconds": 1–14400, "label"?: string (up to 100 characters), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "kind": string, "durationSeconds": int, "label": string, "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `500` if the database fails; sessions are saved in the `pomodoro_sessions` table |
+| POST   | `/api/pomodoro/sessions` | JSON `{"kind": "focus"\|"short_break"\|"long_break", "durationSeconds": 1–14400, "label"?: string (up to 100 characters), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "kind": string, "durationSeconds": int, "label": string, "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `413` if the body is over 64 KB; `500` if the database fails; sessions are saved in the `pomodoro_sessions` table |
 | GET    | `/api/pomodoro/sessions` | Query `date`?: `YYYY-MM-DD` (default: today in the server's timezone) | `200` `{"date": "YYYY-MM-DD", "sessions": [session], "focusCount": int, "focusSeconds": int}` for sessions completed that day in the server's timezone, oldest first; `400` on an invalid date; `Cache-Control: no-store` |
-| POST   | `/api/stopwatch/sessions` | JSON `{"label"?: string (up to 100 characters), "elapsedMs": 1–86400000, "laps"?: [int] (lap durations in ms, each ≥ 1, at most 1000, sum ≤ elapsedMs), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "label": string, "elapsedMs": int, "laps": [int], "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); sessions are kept in memory (newest 1,000) |
+| POST   | `/api/stopwatch/sessions` | JSON `{"label"?: string (up to 100 characters), "elapsedMs": 1–86400000, "laps"?: [int] (lap durations in ms, each ≥ 1, at most 1000, sum ≤ elapsedMs), "completedAt"?: RFC3339 (default: now)}` | `201` `{"id": string, "label": string, "elapsedMs": int, "laps": [int], "completedAt": string}`; `400` on invalid input (including `completedAt` more than 1 minute in the future); `413` if the body is over 64 KB; sessions are kept in memory (newest 1,000) |
 | GET    | `/api/stopwatch/sessions` | Query `limit`?: 1–200 (default 50) | `200` `{"sessions": [session]}` newest first (by `completedAt`); `400` on an invalid limit; `Cache-Control: no-store` |
 | DELETE | `/api/stopwatch/sessions/:id` | – | `204` on success; `404` if the session does not exist |
-| POST   | `/api/qr`        | JSON `{"content": string, "size"?: 128–1024 (default 256), "level"?: "L"\|"M"\|"Q"\|"H" (default "M")}`; content up to 2048 bytes | `200` `image/png`; `400` on invalid input |
+| POST   | `/api/qr`        | JSON `{"content": string, "size"?: 128–1024 (default 256), "level"?: "L"\|"M"\|"Q"\|"H" (default "M")}`; content up to 2048 bytes | `200` `image/png`; `400` on invalid input; `413` if the body is over 64 KB |
 | POST   | `/api/qr/decode` | `multipart/form-data` with an `image` file (PNG, JPEG or GIF, up to 10 MB) | `200` `{"content": string}`; `400` on missing/oversized/unsupported image; `422` if no QR code is found |
 
 ## Project Structure
@@ -235,6 +235,7 @@ backend/
   internal/database/  # PostgreSQL connection pool and migration runner
   internal/router/    # Route registration (/api group) and serving the built frontend (STATIC_DIR)
   internal/handler/   # Request handlers + tests
+  internal/middleware/ # Gin middleware (request body size limit)
   internal/qr/        # QR code generation and decoding (isolates the QR libraries)
   internal/holiday/   # Indonesian public holidays and cuti bersama per year (from the SKB 3 Menteri)
   internal/pomodoro/  # Pomodoro session log: PostgreSQL repository (in-memory store for handler tests)
@@ -373,6 +374,7 @@ Technical groundwork the features are built on.
 - [x] Database migrations: goose SQL files in `backend/migrations/`, applied when the server starts, plus `go run ./cmd/migrate status|up|down|create <name>`
 - [x] Docker: one image (Go server serves the API and the built frontend), `docker-compose.yml` with PostgreSQL for local runs
 - [x] CI on GitHub Actions: backend tests with PostgreSQL and frontend lint + build on pull requests; on `v*` tags the image is built, pushed to Docker Hub and deployed to the server over SSH with Docker Compose, behind Traefik
+- [x] Request body size limits (64 KB for JSON endpoints)
 
 ### Working On
 
