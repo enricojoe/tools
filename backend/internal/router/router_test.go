@@ -99,7 +99,10 @@ func TestServeFrontendStaysInDir(t *testing.T) {
 
 func TestSessionPostsRequireJSON(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := New(nil, "")
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	post := func(contentType string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/stopwatch/sessions", strings.NewReader(`{"elapsedMs":1000}`))
 		req.Header.Set("Content-Type", contentType)
@@ -164,7 +167,10 @@ func TestRecoveryDoesNotLogCookies(t *testing.T) {
 func TestOnlySessionRoutesSetOwnerCookie(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	// The stopwatch store is in memory, so no database is needed here.
-	r := New(nil, "")
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		path       string
@@ -192,7 +198,10 @@ func TestOnlySessionRoutesSetOwnerCookie(t *testing.T) {
 func TestJSONBodyLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	// The routes under test never reach the database for these bodies.
-	r := New(nil, "")
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// A valid JSON object padded past the 64 KB limit.
 	big := `{"content":"` + strings.Repeat("a", maxJSONBody+1000) + `"}`
@@ -230,7 +239,10 @@ func TestJSONBodyLimit(t *testing.T) {
 
 func TestQRDecodeKeepsItsOwnLimit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	r := New(nil, "")
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// 200 KB is over the JSON limit but must reach the handler, which
 	// rejects the junk as a bad image rather than as too large.
@@ -258,4 +270,139 @@ func TestQRDecodeKeepsItsOwnLimit(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400 for a non-image upload (body %q)", w.Code, w.Body.String())
 	}
+}
+
+// writeRequest sends one session write from remote, with an optional
+// X-Forwarded-For header.
+func writeRequest(r http.Handler, method, path, remote, forwardedFor string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = remote + ":5000"
+	if forwardedFor != "" {
+		req.Header.Set("X-Forwarded-For", forwardedFor)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestNewRateLimitsSessionWrites(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// The database is never reached: the empty body fails validation first.
+	writes := []struct{ name, method, path string }{
+		{"pomodoro create", http.MethodPost, "/api/pomodoro/sessions"},
+		{"stopwatch create", http.MethodPost, "/api/stopwatch/sessions"},
+		{"stopwatch delete", http.MethodDelete, "/api/stopwatch/sessions/abc"},
+	}
+	for _, tt := range writes {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := New(nil, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 1; i <= writeBurst; i++ {
+				if w := writeRequest(r, tt.method, tt.path, "203.0.113.1", ""); w.Code == http.StatusTooManyRequests {
+					t.Fatalf("request %d limited, want allowed within the burst", i)
+				}
+			}
+			w := writeRequest(r, tt.method, tt.path, "203.0.113.1", "")
+			if w.Code != http.StatusTooManyRequests {
+				t.Fatalf("request %d: status = %d, want 429", writeBurst+1, w.Code)
+			}
+			if w.Header().Get("Retry-After") == "" {
+				t.Error("Retry-After header is missing")
+			}
+			if w := writeRequest(r, tt.method, tt.path, "203.0.113.2", ""); w.Code == http.StatusTooManyRequests {
+				t.Error("another IP was limited")
+			}
+		})
+	}
+}
+
+func TestNewSharesOneLimitAcrossWrites(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range writeBurst {
+		writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "203.0.113.1", "")
+	}
+	if w := writeRequest(r, http.MethodPost, "/api/pomodoro/sessions", "203.0.113.1", ""); w.Code != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want 429: the limit is shared by all session writes", w.Code)
+	}
+}
+
+func TestNewDoesNotLimitReads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r, err := New(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 * writeBurst {
+		req := httptest.NewRequest(http.MethodGet, "/api/time", nil)
+		req.RemoteAddr = "203.0.113.1:5000"
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %d: status = %d, want 200", i+1, w.Code)
+		}
+	}
+}
+
+func TestNewTrustedProxies(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	spoofed := []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}
+
+	t.Run("no trusted proxies ignores X-Forwarded-For", func(t *testing.T) {
+		r, err := New(nil, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One real client rotating a spoofed header must still share one bucket.
+		for i := range writeBurst {
+			writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "203.0.113.1", spoofed[i%len(spoofed)])
+		}
+		w := writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "203.0.113.1", "198.51.100.77")
+		if w.Code != http.StatusTooManyRequests {
+			t.Errorf("status = %d, want 429: a spoofed header must not give a fresh bucket", w.Code)
+		}
+	})
+
+	t.Run("trusted proxy CIDR uses X-Forwarded-For", func(t *testing.T) {
+		r, err := New(nil, "", []string{"172.18.0.0/16"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// All traffic arrives from the proxy; clients are told apart by the header.
+		for range writeBurst {
+			writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "172.18.0.2", "198.51.100.1")
+		}
+		if w := writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "172.18.0.2", "198.51.100.1"); w.Code != http.StatusTooManyRequests {
+			t.Errorf("same forwarded client: status = %d, want 429", w.Code)
+		}
+		if w := writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "172.18.0.2", "198.51.100.2"); w.Code == http.StatusTooManyRequests {
+			t.Error("different forwarded client was limited")
+		}
+	})
+
+	t.Run("header from an untrusted peer is ignored", func(t *testing.T) {
+		r, err := New(nil, "", []string{"172.18.0.0/16"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range writeBurst {
+			writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "203.0.113.1", spoofed[i%len(spoofed)])
+		}
+		if w := writeRequest(r, http.MethodPost, "/api/stopwatch/sessions", "203.0.113.1", "198.51.100.77"); w.Code != http.StatusTooManyRequests {
+			t.Errorf("status = %d, want 429", w.Code)
+		}
+	})
+
+	t.Run("invalid proxy is an error", func(t *testing.T) {
+		if _, err := New(nil, "", []string{"not-an-ip"}); err == nil {
+			t.Error("want an error for an invalid trusted proxy")
+		}
+	})
 }

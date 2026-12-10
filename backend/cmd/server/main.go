@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,10 +34,21 @@ func main() {
 	}
 	log.Printf("database connected, %d migration(s) applied", n)
 
+	if len(cfg.TrustedProxies) == 0 {
+		log.Print("warning: TRUSTED_PROXIES is empty, so X-Forwarded-For is ignored; behind a reverse proxy all clients share one rate-limit bucket, set TRUSTED_PROXIES to the proxy's address or subnet")
+	} else {
+		log.Printf("trusted proxies: %s", strings.Join(cfg.TrustedProxies, ", "))
+	}
+
+	engine, err := router.New(db, cfg.StaticDir, cfg.TrustedProxies)
+	if err != nil {
+		log.Fatalf("router: %v", err)
+	}
+
 	port := cfg.Port
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           router.New(db, cfg.StaticDir),
+		Handler:           engine,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

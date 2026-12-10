@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path"
@@ -10,11 +11,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
+	"golang.org/x/time/rate"
 
 	"backend/internal/handler"
 	"backend/internal/middleware"
 	"backend/internal/owner"
 	"backend/internal/pomodoro"
+	"backend/internal/ratelimit"
 	"backend/internal/stopwatch"
 )
 
@@ -22,12 +25,32 @@ import (
 // stopwatch session with 1000 laps) is about 10 KB.
 const maxJSONBody = 64 << 10
 
+const (
+	// writeRate and writeBurst cap session writes per client IP: 30 a minute
+	// (one every 2 seconds), with a burst of 10.
+	writeRate  = rate.Limit(0.5)
+	writeBurst = 10
+)
+
 // New builds the HTTP router with all API routes registered. When staticDir is
 // set, the built frontend in it is served for every other path.
-func New(db *sqlx.DB, staticDir string) *gin.Engine {
+//
+// trustedProxies lists the IPs and CIDRs of the reverse proxies in front of
+// the server; only they may set the client IP through X-Forwarded-For. With
+// none, the client IP is the connection's address. Session writes are rate
+// limited per client IP.
+func New(db *sqlx.DB, staticDir string, trustedProxies []string) (*gin.Engine, error) {
 	// gin.Default's Recovery can log request headers, which include cookies.
 	r := gin.New()
 	r.Use(gin.Logger(), recovery())
+	// gin trusts every proxy unless told otherwise; nil trusts none.
+	if len(trustedProxies) == 0 {
+		trustedProxies = nil
+	}
+	if err := r.SetTrustedProxies(trustedProxies); err != nil {
+		return nil, fmt.Errorf("set trusted proxies: %w", err)
+	}
+	writeLimit := ratelimit.New(writeRate, writeBurst, time.Now).Middleware()
 	sessions := pomodoro.NewPostgresRepository(db)
 	stopwatchSessions := stopwatch.NewStore()
 
@@ -50,16 +73,16 @@ func New(db *sqlx.DB, staticDir string) *gin.Engine {
 	// Session logs are private per browser; only these routes set the cookie.
 	// POST bodies must be JSON, so no cookie is issued for a rejected request.
 	private := api.Group("", middleware.BodyLimit(maxJSONBody), handler.RequireJSON(), owner.Middleware())
-	private.POST("/pomodoro/sessions", handler.CreatePomodoroSession(sessions, time.Now))
+	private.POST("/pomodoro/sessions", writeLimit, handler.CreatePomodoroSession(sessions, time.Now))
 	private.GET("/pomodoro/sessions", handler.ListPomodoroSessions(sessions, time.Now))
-	private.POST("/stopwatch/sessions", handler.CreateStopwatchSession(stopwatchSessions, time.Now))
+	private.POST("/stopwatch/sessions", writeLimit, handler.CreateStopwatchSession(stopwatchSessions, time.Now))
 	private.GET("/stopwatch/sessions", handler.ListStopwatchSessions(stopwatchSessions))
-	private.DELETE("/stopwatch/sessions/:id", handler.DeleteStopwatchSession(stopwatchSessions))
+	private.DELETE("/stopwatch/sessions/:id", writeLimit, handler.DeleteStopwatchSession(stopwatchSessions))
 
 	if staticDir != "" {
 		r.NoRoute(serveFrontend(staticDir))
 	}
-	return r
+	return r, nil
 }
 
 // serveFrontend serves files from dir and falls back to index.html, so

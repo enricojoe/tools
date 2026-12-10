@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -19,7 +20,11 @@ type Config struct {
 	Port string
 	// StaticDir is the built frontend to serve next to the API; empty serves the API only.
 	StaticDir string
-	DB        DB
+	// TrustedProxies are the IPs and CIDRs of reverse proxies whose
+	// X-Forwarded-For header is believed when finding the client IP. Empty
+	// trusts none, so the client IP is the connection's address.
+	TrustedProxies []string
+	DB             DB
 }
 
 // DB holds the PostgreSQL connection settings.
@@ -70,6 +75,24 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 
 	var problems []string
+	for _, entry := range strings.Split(getenv("TRUSTED_PROXIES"), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(entry); err == nil {
+			// A /0 trusts every address, which lets anyone fake their IP. An
+			// IPv4-mapped prefix such as ::ffff:0.0.0.0/96 is a /0 for IPv4.
+			if prefixBits(entry) <= 0 {
+				problems = append(problems, fmt.Sprintf("TRUSTED_PROXIES entry %q trusts every address; list the proxies' subnet instead", entry))
+				continue
+			}
+		} else if net.ParseIP(entry) == nil {
+			problems = append(problems, fmt.Sprintf("TRUSTED_PROXIES entry %q must be an IP address or CIDR", entry))
+			continue
+		}
+		cfg.TrustedProxies = append(cfg.TrustedProxies, entry)
+	}
 	for _, req := range []struct{ key, value string }{
 		{"DB_HOST", cfg.DB.Host}, {"DB_USER", cfg.DB.User}, {"DB_NAME", cfg.DB.Name},
 	} {
@@ -101,4 +124,17 @@ func (d DB) DSN() string {
 		RawQuery: url.Values{"sslmode": {d.SSLMode}}.Encode(),
 	}
 	return u.String()
+}
+
+// prefixBits returns the CIDR's prefix length, measured in IPv4 bits when the
+// address is IPv4-mapped IPv6, or -1 if cidr does not parse.
+func prefixBits(cidr string) int {
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return -1
+	}
+	if p.Addr().Is4In6() {
+		return p.Bits() - 96
+	}
+	return p.Bits()
 }
