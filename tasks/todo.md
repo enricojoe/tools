@@ -34,3 +34,4 @@
 - [x] Date calculator: add / subtract, between dates, convert -> See tasks/plans/date-calculator.md (branch `frontend/feature/date-calculator`)
 - [x] JWT decoder / encoder: frontend page -> See tasks/plans/jwt.md (branch `frontend/feature/jwt`)
 - [x] Number base converter: frontend page -> See tasks/plans/base-converter.md (branch `frontend/feature/base-converter`)
+- [x] Security: fix high-priority backend findings (QR image bomb, body limits, per-browser sessions, write rate limit) -> See tasks/plans/security-high-fixes.md (branches `backend/fix/qr-decode-image-limits`, `backend/fix/request-body-limits`, `backend/fix/per-browser-sessions`, `project/fix/session-write-rate-limit`)

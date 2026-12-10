@@ -23,7 +23,7 @@ Type text or a URL, pick a size (128–1024 px) and an error-correction level (L
 
 Read a QR code two ways:
 
-- **Upload:** pick or drag-and-drop a PNG, JPEG or GIF (up to 10 MB).
+- **Upload:** pick or drag-and-drop a PNG, JPEG or GIF (up to 10 MB and 16 megapixels).
 - **Camera:** scan live; the page samples frames from the camera and stops at the first QR code found.
 
 The decoded text can be copied, or opened if it's a link. Decoding happens on the backend (`POST /api/qr/decode`).
@@ -218,7 +218,7 @@ All routes are under `/api`. Errors are returned as `{"error": "<message>"}`.
 | GET    | `/api/stopwatch/sessions` | Query `limit`?: 1–200 (default 50) | `200` `{"sessions": [session]}` newest first (by `completedAt`); `400` on an invalid limit; `Cache-Control: no-store` |
 | DELETE | `/api/stopwatch/sessions/:id` | – | `204` on success; `404` if the session does not exist |
 | POST   | `/api/qr`        | JSON `{"content": string, "size"?: 128–1024 (default 256), "level"?: "L"\|"M"\|"Q"\|"H" (default "M")}`; content up to 2048 bytes | `200` `image/png`; `400` on invalid input; `413` if the body is over 64 KB |
-| POST   | `/api/qr/decode` | `multipart/form-data` with an `image` file (PNG, JPEG or GIF, up to 10 MB) | `200` `{"content": string}`; `400` on missing/oversized/unsupported image; `422` if no QR code is found |
+| POST   | `/api/qr/decode` | `multipart/form-data` with an `image` file (PNG, JPEG or GIF, up to 10 MB and 16 megapixels) | `200` `{"content": string}`; `400` on missing/oversized (file size or megapixels)/unsupported image; `503` with `Retry-After` when the server is busy decoding other images; `422` if no QR code is found |
 
 ## Project Structure
 
@@ -374,6 +374,7 @@ Technical groundwork the features are built on.
 - [x] Database migrations: goose SQL files in `backend/migrations/`, applied when the server starts, plus `go run ./cmd/migrate status|up|down|create <name>`
 - [x] Docker: one image (Go server serves the API and the built frontend), `docker-compose.yml` with PostgreSQL for local runs
 - [x] CI on GitHub Actions: backend tests with PostgreSQL and frontend lint + build on pull requests; on `v*` tags the image is built, pushed to Docker Hub and deployed to the server over SSH with Docker Compose, behind Traefik
+- [x] Upload limits on QR decode (file size, 16 megapixels, one decode at a time)
 - [x] Request body size limits (64 KB for JSON endpoints)
 
 ### Working On
