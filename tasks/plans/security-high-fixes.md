@@ -61,21 +61,21 @@ If a reviewer finds a real issue, send it back to the same implementer (SendMess
 
 Branch `backend/fix/qr-decode-image-limits`, files `internal/handler/qr_decode.go`, `internal/handler/qr_decode_test.go`, README.
 
-- [ ] Read the size first: `image.DecodeConfig(f)`, reject when width or height is ≤ 0 or `width*height > maxImagePixels` (const `24_000_000`, about 6000×4000: fits a 12 MP phone photo, rejects bombs). Compute in `int64`. Return `400 "image must be at most 24 megapixels"`.
-- [ ] `f.Seek(0, io.SeekStart)` (multipart.File is an `io.Seeker`), then `image.Decode` as before.
-- [ ] Limit how many decodes run at once: a package-level `chan struct{}` semaphore of size 2. Acquire with `select` on `c.Request.Context().Done()`; if the client leaves, return without decoding. Worst-case memory is then 2 × (24 MP × 8 B RGBA64 + the gozxing luminance copy), about 450 MB.
-- [ ] Tests: a hand-built PNG that is only a signature plus an IHDR claiming 100000×100000 (valid CRC, no pixel data) → 400, and quick because no pixels are allocated. The same for GIF (logical screen size) and JPEG (SOF0 header). Existing decode tests still pass; a 6000×4000 image is accepted.
-- [ ] README: in the API table, `/api/qr/decode` → "up to 10 MB and 24 megapixels". Progress → Foundation: "Upload limits on QR decode (size, megapixels, concurrency)".
+- [x] Read the size first: `image.DecodeConfig(f)`, reject when width or height is ≤ 0 or `width*height > maxImagePixels` (const `24_000_000`, about 6000×4000: fits a 12 MP phone photo, rejects bombs). Compute in `int64`. Return `400 "image must be at most 24 megapixels"`. _(Done with 16 MP after review; see "Change during execution".)_
+- [x] `f.Seek(0, io.SeekStart)` (multipart.File is an `io.Seeker`), then `image.Decode` as before.
+- [x] Limit how many decodes run at once: a package-level `chan struct{}` semaphore of size 2. Acquire with `select` on `c.Request.Context().Done()`; if the client leaves, return without decoding. Worst-case memory is then 2 × (24 MP × 8 B RGBA64 + the gozxing luminance copy), about 450 MB. _(Done with 1 slot and a 5 s wait, then 503, after review.)_
+- [x] Tests: a hand-built PNG that is only a signature plus an IHDR claiming 100000×100000 (valid CRC, no pixel data) → 400, and quick because no pixels are allocated. The same for GIF (logical screen size) and JPEG (SOF0 header). Existing decode tests still pass; a 6000×4000 image is accepted.
+- [x] README: in the API table, `/api/qr/decode` → "up to 10 MB and 24 megapixels". Progress → Foundation: "Upload limits on QR decode (size, megapixels, concurrency)". _(Done with 16 megapixels and 503 in the API row.)_
 
 ## Track B: request body limits (#2)
 
 Branch `backend/fix/request-body-limits`, files a new `internal/middleware/bodylimit.go` (+ test), `internal/router/router.go`, `internal/handler/{qr,pomodoro,stopwatch}.go`, a small shared bind helper, README.
 
-- [ ] Middleware `BodyLimit(n int64) gin.HandlerFunc`: `c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)`.
-- [ ] Router: register the JSON routes in a group with `BodyLimit(64 << 10)`. `/qr/decode` stays outside that group and keeps its own 11 MB limit in the handler. (The largest real JSON body, 1000 laps, is about 10 KB.)
-- [ ] Helper `bindJSON(c, &req) bool`: if `errors.As(err, *http.MaxBytesError)` → `413 {"error": "request body too large"}`, otherwise the existing 400 "invalid JSON body". Use it in QR, Pomodoro and Stopwatch create.
-- [ ] Tests: a 65 KB body on each POST route → 413; normal bodies still succeed; `/qr/decode` still accepts a 5 MB image.
-- [ ] README: add `413` to the three POST rows in the API table. Progress → Foundation: "Request body size limits".
+- [x] Middleware `BodyLimit(n int64) gin.HandlerFunc`: `c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)`.
+- [x] Router: register the JSON routes in a group with `BodyLimit(64 << 10)`. `/qr/decode` stays outside that group and keeps its own 11 MB limit in the handler. (The largest real JSON body, 1000 laps, is about 10 KB.)
+- [x] Helper `bindJSON(c, &req) bool`: if `errors.As(err, *http.MaxBytesError)` → `413 {"error": "request body too large"}`, otherwise the existing 400 "invalid JSON body". Use it in QR, Pomodoro and Stopwatch create.
+- [x] Tests: a 65 KB body on each POST route → 413; normal bodies still succeed; `/qr/decode` still accepts a 5 MB image.
+- [x] README: add `413` to the three POST rows in the API table. Progress → Foundation: "Request body size limits".
 
 ## Track C: per-browser sessions (#3)
 
@@ -100,11 +100,11 @@ Design:
 
 Steps:
 
-- [ ] `internal/owner` middleware + tests: issues a cookie, reuses a valid one, replaces a malformed one, sets the right flags, and `Secure` only over HTTPS.
-- [ ] Migration 00002 + `postgres.go` queries + `postgres_test.go` (load `golang-database`: parameterized queries, no N+1).
-- [ ] Pomodoro / stopwatch repositories, `Store`s and handlers take the owner; router applies the middleware to the `/pomodoro` and `/stopwatch` routes only.
-- [ ] Tests: two cookie jars — B can't see A's sessions; B deleting A's run → 404 and the run is still there; a request without a cookie gets one and an empty list.
-- [ ] README:
+- [x] `internal/owner` middleware + tests: issues a cookie, reuses a valid one, replaces a malformed one, sets the right flags, and `Secure` only over HTTPS.
+- [x] Migration 00002 + `postgres.go` queries + `postgres_test.go` (load `golang-database`: parameterized queries, no N+1).
+- [x] Pomodoro / stopwatch repositories, `Store`s and handlers take the owner; router applies the middleware to the `/pomodoro` and `/stopwatch` routes only.
+- [x] Tests: two cookie jars — B can't see A's sessions; B deleting A's run → 404 and the run is still there; a request without a cookie gets one and an empty list.
+- [x] README:
   - the Pomodoro and Stopwatch sections say history is kept per browser, and clearing cookies starts it fresh;
   - API rows mention the cookie;
   - the migration is listed;
@@ -114,25 +114,25 @@ Steps:
 
 Branch `project/fix/session-write-rate-limit`.
 
-- [ ] `TRUSTED_PROXIES` config (comma-separated CIDRs, default empty, meaning "trust none"): call `r.SetTrustedProxies(...)` so `c.ClientIP()` is the real client behind Traefik and can't be spoofed with `X-Forwarded-For` when the setting is empty.
-- [ ] Per-IP limiter (`golang.org/x/time/rate`, about 30 writes/min with a burst of 10) on `POST /pomodoro/sessions`, `POST /stopwatch/sessions` and `DELETE /stopwatch/sessions/:id`. Over the limit → `429` with `Retry-After`.
+- [x] `TRUSTED_PROXIES` config (comma-separated CIDRs, default empty, meaning "trust none"): call `r.SetTrustedProxies(...)` so `c.ClientIP()` is the real client behind Traefik and can't be spoofed with `X-Forwarded-For` when the setting is empty.
+- [x] Per-IP limiter (`golang.org/x/time/rate`, about 30 writes/min with a burst of 10) on `POST /pomodoro/sessions`, `POST /stopwatch/sessions` and `DELETE /stopwatch/sessions/:id`. Over the limit → `429` with `Retry-After`.
   - Limiter map behind a mutex.
   - Entries idle for 10 minutes are cleaned up by a goroutine that stops on server shutdown (load `golang-concurrency`).
-- [ ] Tests: the 11th quick write → 429; a different IP isn't affected; entries are cleaned up; `-race` clean.
-- [ ] Config tests; `.env.example`, `deploy/README.md` (set `TRUSTED_PROXIES` to the Traefik network's subnet, with how to find it), README API rows (429), Progress → Foundation.
+- [x] Tests: the 11th quick write → 429; a different IP isn't affected; entries are cleaned up; `-race` clean.
+- [x] Config tests; `.env.example`, `deploy/README.md` (set `TRUSTED_PROXIES` to the Traefik network's subnet, with how to find it), README API rows (429), Progress → Foundation.
 
 ---
 
 ## Verify (main thread, per track, before reporting)
 
-- [ ] `go vet ./...`, `go test -race ./...`, `gosec ./...` (only the known lorem G404 false positives left), `govulncheck ./...` (no new findings).
-- [ ] Run the server against the local DB (`backend/run.sh`) and check with curl:
+- [x] `go vet ./...`, `go test -race ./...`, `gosec ./...` (only the known lorem G404 false positives left), `govulncheck ./...` (no new findings).
+- [x] Run the server against the local DB (`backend/run.sh`) and check with curl: _(Done: a server built from each worktree against a throwaway PostgreSQL container, not `run.sh` with the remote DB in `.env`.)_
   - A: the 0.44 MB 20000×20000 bomb PNG → 400 in milliseconds, with no memory spike; a real QR photo still decodes.
   - B: `head -c 70000` of JSON to `/api/qr` → 413.
   - C: two cookie jars (`curl -c/-b`) see only their own sessions; a cross-owner DELETE → 404; the `Set-Cookie` flags are correct.
   - D: a burst of POSTs → 429 after the burst.
-- [ ] Frontend smoke test (C): `npm run dev`, save a Pomodoro and a Stopwatch run, reload, and they're still there; a private window shows none.
-- [ ] README updated in each branch; Progress "Working On" lists the track while it's in progress.
+- [ ] Frontend smoke test (C): `npm run dev`, save a Pomodoro and a Stopwatch run, reload, and they're still there; a private window shows none. _(Not done: no browser run; the curl two-cookie-jar checks and the frontend code check (same-origin `fetch`, `Content-Type: application/json`) stood in for it.)_
+- [x] README updated in each branch; Progress "Working On" lists the track while it's in progress. _(README updated in each branch; items went straight to Foundation, "Working On" was not used.)_
 
 ## Merge order
 
@@ -149,7 +149,27 @@ A → B → C → D. Each branch is created off `main` now; C and D are rebased 
 
 ## Result
 
-All four tracks are built, reviewed (each security review approved, A, C and D after one rework round) and verified. Nothing is committed: changes sit in four worktrees under `.claude/worktrees/`, each on its branch.
+All four tracks are built, reviewed (each security review approved, A, C and D after one rework round), verified and **merged** (2026-12-10), in order:
+
+| Track | PR | Merge commit |
+| ----- | -- | ------------ |
+| A: QR decode image limits | #41 | `79e154d` |
+| B: request body limits | #42 | `d9148c5` |
+| C: per-browser sessions | #43 | `0bf698b` |
+| D: session write rate limit | #44 | `3f80601` |
+
+Before each of B, C and D merged, the latest `main` was merged into its branch, tested and passed CI (no force-pushes). The real conflicts were in `router.go`:
+- B and C each moved the session POSTs into a different group, which would have registered them twice (gin panics on that). They are now one `private` group: body limit, then JSON check, then cookie. `/api/qr` stays in `jsonAPI`.
+- D was reapplied on top of the merged router: `New(db, staticDir, trustedProxies) (*gin.Engine, error)`, `SetTrustedProxies`, and `writeLimit` on the three write routes. Its test helper now sends `Content-Type: application/json`, because the JSON check runs before the limiter.
+- README rows were merged so the session endpoints list `413`, `415` and `429`.
+
+End-to-end check of all four together on a throwaway PostgreSQL before the last merge:
+- bomb PNG → 400; real QR → 200;
+- 70 KB bodies → 413; `text/plain` → 415;
+- two browsers isolated;
+- burst of saves → 429.
+
+The branches and worktrees were deleted after merging.
 
 Final checks on every branch: `gofmt` clean, `go vet` clean, `go test -race` all ok. Postgres tests ran against a throwaway local container (`TEST_DATABASE_URL`), not the remote DB in `backend/.env`. gosec shows only the known baseline (lorem G404 ×2, `db.Close` G104). govulncheck shows only the known baseline of 21 (stdlib go1.26.2 + quic-go), with nothing new from `golang.org/x/time`.
 
@@ -159,8 +179,7 @@ Left open (accepted residual risk or follow-ups):
 - Cookie tossing from a sibling subdomain (documented); some trailing nits from the reviews (sweep-throttle test, access log shows 200 for panics after the response has started).
 - Frontend: camera reader should keep scanning on 503; shrink large photos in the browser before uploading.
 - Medium/low items from the original review (timeouts, Go version, headers, quic-go, sslmode, lorem `#nosec`).
-- Deploy: set `TRUSTED_PROXIES` in the server's `.env` before releasing D, or every visitor shares one rate limit.
+- Deploy: set `TRUSTED_PROXIES` in the server's `.env` before the next release, or every visitor shares one rate limit.
 - Existing Pomodoro rows: hidden by C; purge later through a migration if wanted.
 
-Merge order: A → B → C → D (C and D both touch `router.go`; rebase each on `main` after the one before it merges).
 
